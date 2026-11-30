@@ -1,0 +1,23 @@
+{
+  "listen": "127.0.0.1:8090",
+  "upstream": "http://127.0.0.1:8080/v1",
+  "upstream_key": "",
+  "upstream_model": "",
+  "upstream_session": "",
+  "upstream_profile": "local",
+  "upstream_profiles": {
+    "local": {"base": "http://127.0.0.1:8080/v1", "key": "", "model": "", "session": "", "efforts": "low,medium,xhigh"}
+  },
+  "cloudflare": {
+    "account_id": "SEU_ACCOUNT_ID",
+    "token": "SEU_CF_TOKEN",
+    "base": "",
+    "clef_model": "clef",
+    "clairic_model": "clairic"
+  },
+  "confidence": 0.6,
+  "max_simple_chars": 2000,
+  "tool_filter": {"enabled": true, "min_tools": 10, "top_k": 8, "min_prob": 0.3, "backend": "clef", "jev_key": "", "jev_model": "jev-1.14", "session": ""},
+  "effort_levels": "",
+  "effort": {"enabled": false, "min_prob": 0.6}
+}
