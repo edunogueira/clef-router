@@ -877,19 +877,27 @@ fn maybe_effort(cfg: &Cfg, text: &str) -> Option<String> {
 fn route(cfg: &Cfg, raw: &str) -> Route {
     let v = match j::parse(raw) {
         Ok(v) => v,
-        Err(_) => return Route::Pass,
+        Err(_) => {
+            bump(&PASS);
+            return Route::Pass;
+        }
     };
     let msgs = match v.get("messages").and_then(|m| m.as_arr()) {
         Some(m) => m.to_vec(),
-        None => return Route::Pass,
+        None => {
+            bump(&PASS);
+            return Route::Pass;
+        }
     };
     for m in &msgs {
         if m.get("role").and_then(|r| r.as_str()) == Some("tool") || m.get("tool_calls").is_some() {
+            bump(&PASS);
             return Route::Pass;
         }
     }
     let text = last_user_text(&msgs);
     if text.is_empty() || text.chars().count() > cfg.max_chars {
+        bump(&PASS);
         return Route::Pass;
     }
     if cfg.cf_account.is_empty() {
@@ -1241,6 +1249,17 @@ fn remap_model(body: &[u8], model: &str) -> Vec<u8> {
 }
 
 fn passthrough(st: &mut TcpStream, cfg: &Cfg, body: &[u8], stream: bool) {
+    passthrough_to(
+        st,
+        cfg,
+        &format!("{}/chat/completions", cfg.upstream),
+        body,
+        "POST",
+        stream,
+    )
+}
+
+fn passthrough_to(st: &mut TcpStream, cfg: &Cfg, url: &str, body: &[u8], method: &str, stream: bool) {
     use std::process::Stdio;
     let fwd = remap_model(body, &cfg.upstream_model);
     let mut cmd = Command::new("curl");
@@ -1248,7 +1267,7 @@ fn passthrough(st: &mut TcpStream, cfg: &Cfg, body: &[u8], stream: bool) {
         .arg("--max-time")
         .arg("600")
         .arg("-X")
-        .arg("POST")
+        .arg(method)
         .arg("-H")
         .arg("Content-Type: application/json");
     if !cfg.upstream_key.is_empty() {
@@ -1263,7 +1282,7 @@ fn passthrough(st: &mut TcpStream, cfg: &Cfg, body: &[u8], stream: bool) {
     let mut child = match cmd
         .arg("--data-binary")
         .arg("@-")
-        .arg(format!("{}/chat/completions", cfg.upstream))
+        .arg(url)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1683,6 +1702,9 @@ fn handle(mut st: TcpStream) {
     let mut p = first.split_whitespace();
     let method = p.next().unwrap_or("");
     let path = p.next().unwrap_or("/");
+    if !path.starts_with("/health") {
+        log(&format!("req {} {} body_len={}", method, path, body.len()));
+    }
 
     if method == "GET" && path.starts_with("/health") {
         let acc = if cfg.cf_account.is_empty() {
@@ -1763,6 +1785,24 @@ fn handle(mut st: TcpStream) {
         }
         return;
     }
+    if path.starts_with("/v1/") {
+        // repasse generico: preserva path+query e conta como passthrough
+        // (antes caia em 404 e quebrava clientes que usam /responses etc.)
+        let q = path.to_string();
+        let base = cfg.upstream.trim_end_matches('/');
+        let url = if base.ends_with("/v1") && q.starts_with("/v1/") {
+            format!("{}{}", base, &q[3..])
+        } else {
+            format!("{}{}", base, q)
+        };
+        let stream = String::from_utf8_lossy(&body).contains("\"stream\":true")
+            || String::from_utf8_lossy(&body).contains("\"stream\": true");
+        log(&format!("unhandled {} -> passthrough {}", q, url));
+        bump(&PASS);
+        passthrough_to(&mut st, cfg, &url, &body, method, stream);
+        return;
+    }
+    log(&format!("404 {} {}", method, path));
     reply(&mut st, 404, "application/json", r#"{"error":"not found"}"#.as_bytes());
 }
 
